@@ -26,7 +26,7 @@ const unique = (part: Part | undefined, name: string) => {
 const has = (part: Part | undefined, pattern: RegExp) => part?.headers?.some((h) => pattern.test(h.name)) ?? false;
 
 const atom = /^[a-z0-9!#$%&'*+/=?^_\x60{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
-const mailbox = (value: string) => {
+export const mailbox = (value: string) => {
   if (/[\x00-\x1f\x7f]/.test(value) || value.length > 1024) return;
   const named = /^(?:"[^"\\]*" *|[^<>,":;\\]*)<([^<>]+)>$/.exec(value);
   const address = named?.[1] ?? value;
@@ -36,7 +36,7 @@ const mailbox = (value: string) => {
       domain.split(".").some((label) => label.length > 63 || label.startsWith("-") || label.endsWith("-"))) return;
   return local + "@" + domain.toLowerCase();
 };
-const mailboxes = (value: string | undefined) => {
+export const mailboxes = (value: string | undefined) => {
   if (value === undefined || value.length > 8192 || /[\r\n]/.test(value)) return;
   if (!value.trim()) return [];
   const list = value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((entry) => mailbox(entry.trim()));
@@ -258,7 +258,7 @@ const authoredBody = (part: Part | undefined, depth = 0, pilot = false): Authore
   }
 };
 
-const recipients = (message: Message, self: ReadonlySet<string>, primary: string, forwards = false) => {
+const recipients = (message: Message, self: ReadonlySet<string>, primary: string) => {
   const from = mailboxes(unique(message.payload, "From"));
   const to = mailboxes(unique(message.payload, "To"));
   const cc = mailboxes(unique(message.payload, "Cc"));
@@ -279,7 +279,7 @@ const recipients = (message: Message, self: ReadonlySet<string>, primary: string
   const unclearVisibility = caseAmbiguous || precedence === undefined || /\b(?:list|bulk|junk)\b/i.test(precedence) ||
     has(message.payload, /^(?:bcc|resent-.*|list-.*|mail-(?:followup|reply)-to|x-forwarded-(?:for|to)|x-beenthere|x-mailing-list)$/i) ||
     message.labelIds?.some((label) => ["DRAFT", "SPAM", "TRASH"].includes(label)) ||
-    (!forwards && forward.test(subjectText(unique(message.payload, "Subject") ?? "Fwd:")));
+    forward.test(subjectText(unique(message.payload, "Subject") ?? "Fwd:"));
   const unsafe = unclearVisibility || !identity || (!sent && self.has(sender)) || !replyTo ||
     (replyTo.length > 0 && (replyTo.length !== 1 || replyTo[0] !== sender)) ||
     !mtaSender || (mtaSender.length > 0 && (mtaSender.length !== 1 || mtaSender[0] !== sender));
@@ -289,7 +289,7 @@ const recipients = (message: Message, self: ReadonlySet<string>, primary: string
 const escapeHtml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 
-const subjectText = (value: string) => value
+export const subjectText = (value: string) => value
   .replace(/\r\n(?=[ \t])/g, "").replace(/\t/g, " ")
   .replace(/\?= +(?==\?)/g, "?=")
   .replace(/=\?([^?\s]+)\?([bq])\?([!-~]+?)\?=/gi, (word: string, charset: string, encoding: string, text: string) => {
@@ -493,325 +493,4 @@ export const prepareReply = async (ctx: Base, target: Target, base: string, inpu
     html: input.html ?? false, threadId: parent.threadId, inReplyTo, references,
     history: { status: historyStatus, issues: [...issues], untrustedSegments: segments },
   };
-};
-
-export type QuotedHistory = {
-  readonly text: string;
-  readonly history: { readonly status: "included" | "partial" | "omitted"; readonly issues: HistoryIssue[] };
-};
-
-type Segment = { attribution: string; text: string };
-const maxEmbedded = 12;
-const invisibleArtifacts = /[\uFEFF\u200B\u2060\u00AD]/g;
-const allowedJoiners = /[\u200D\uFE00-\uFE0F\u{E0100}-\u{E01EF}\t]/gu;
-const cleanSegment = (text: string) => {
-  const clean = text.replace(/\r\n?/g, "\n").replaceAll("\u00a0", " ").replace(invisibleArtifacts, "");
-  return unsafeReplyText.test(clean.replace(/\n/g, "").replace(allowedJoiners, "")) ? undefined : clean;
-};
-
-const hiddenHtml = new Set(["head", "style", "script", "template", "noscript", "title", "meta", "link", "base", "object",
-  "iframe", "embed", "svg", "math", "audio", "video", "canvas", "map", "input", "button", "select", "textarea"]);
-const blockTags = new Set(["address", "article", "aside", "center", "dd", "details", "dir", "div", "dl", "dt", "fieldset",
-  "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "menu", "nav",
-  "ol", "p", "pre", "section", "summary", "table", "tbody", "thead", "tfoot", "tr", "ul"]);
-const zero = String.raw`(?:0+(?:\.0*)?|\.0+)`;
-const hiddenStyle = new RegExp(String.raw`(?:^|;)\s*(?:display\s*:\s*none|mso-hide\s*:\s*all|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*${zero}\s*(?:;|$|!)|` +
-  String.raw`font-size\s*:\s*${zero}[a-z%]*\s*(?:;|$|!)|(?:max-)?(?:height|width)\s*:\s*${zero}[a-z%]*\s*(?:;|$|!))`, "i");
-const hidingRule = new RegExp(String.raw`(?:display\s*:\s*none|mso-hide\s*:\s*all|visibility\s*:\s*(?:hidden|collapse)|` +
-  String.raw`opacity\s*:\s*${zero}\s*(?:[;}!]|$)|font-size\s*:\s*${zero}[a-z%]*\s*(?:[;}!]|$)|` +
-  String.raw`(?:^|[^-\w])(?:max-)?(?:height|width)\s*:\s*${zero}[a-z%]*\s*(?:[;}!]|$))`, "i");
-
-/**
- * Renders an HTML body as the text a reader saw: hidden elements are dropped and blockquotes become "> " quoting.
- * Returns undefined when a stylesheet hides content, since which elements it hides is not resolved here.
- */
-const htmlText = (html: string) => {
-  const lines: { depth: number; text: string }[] = [];
-  let line = "";
-  let depth = 0;
-  let pre = 0;
-  let deep = false;
-  const flush = (force = false) => {
-    if (line.trim() || force) lines.push({ depth, text: line.replace(/[ \t]+$/, "") });
-    line = "";
-  };
-  const walk = (node: DefaultTreeAdapterTypes.Node, level: number): void => {
-    if (level > 256) { deep = true; return; }
-    if ("value" in node && node.nodeName === "#text") {
-      const value = pre ? node.value : node.value.replace(/[ \t\n\f\r]+/g, " ");
-      if (pre) {
-        const [first, ...rest] = value.split("\n");
-        line += first;
-        for (const next of rest) { flush(true); line = next!; }
-      } else line += line ? value : value.replace(/^ /, "");
-      return;
-    }
-    if (!("tagName" in node)) {
-      if ("childNodes" in node) for (const child of node.childNodes) walk(child, level + 1);
-      return;
-    }
-    const attrs = new Map(node.attrs.map(({ name, value }) => [name.toLowerCase(), value]));
-    if (hiddenHtml.has(node.tagName) || attrs.has("hidden") || hiddenStyle.test(attrs.get("style") ?? "")) return;
-    if (node.tagName === "br") { flush(true); return; }
-    if (node.tagName === "img") {
-      const alt = (attrs.get("alt") ?? "").trim();
-      if (alt) line += "[image: " + alt + "]";
-      return;
-    }
-    const quote = node.tagName === "blockquote";
-    const block = quote || blockTags.has(node.tagName);
-    if (block) flush();
-    if (quote) depth++;
-    if (node.tagName === "pre") pre++;
-    if (node.tagName === "li") line += "- ";
-    for (const child of node.childNodes) walk(child, level + 1);
-    if (node.tagName === "pre") pre--;
-    if (block) flush();
-    if (node.tagName === "p") lines.push({ depth, text: "" });
-    if (quote) depth--;
-  };
-  const hiding = (node: DefaultTreeAdapterTypes.Node, level: number): boolean => level > 256 || ("tagName" in node &&
-    node.tagName === "style" && node.childNodes.some((child) => "value" in child && hidingRule.test(child.value))) ||
-    ("childNodes" in node && node.childNodes.some((child) => hiding(child, level + 1)));
-  const doc = parse(html);
-  if (hiding(doc, 0)) return;
-  walk(doc, 0);
-  if (deep) return;
-  flush();
-  const out: string[] = [];
-  for (const { depth: level, text } of lines) {
-    const rendered = level ? ">".repeat(level) + (text ? " " + text : "") : text;
-    if (!text && out.length && out.at(-1)!.replace(/^>+/, "") === "" && out.at(-1)!.length === rendered.length) continue;
-    out.push(rendered);
-  }
-  return out.join("\n");
-};
-
-/**
- * The text every recipient received in a message: the text/plain alternative when there is one, else the rendered
- * HTML. Attachments and inline images are not part of it.
- */
-const messageText = (part: Part | undefined, depth = 0): { text: string } | { issue: HistoryIssue } => {
-  if (!part || depth > 16) return { issue: "body_unavailable" };
-  const type = part.mimeType?.toLowerCase() ?? "";
-  if (type.startsWith("multipart/")) {
-    const parts = (part.parts ?? []).filter((item) => !item.filename && !item.body?.attachmentId &&
-      !/^\s*attachment/i.test(unique(item, "Content-Disposition") ?? "") &&
-      /^(?:text\/(?:plain|html)|multipart\/)/i.test(item.mimeType ?? ""));
-    if (type === "multipart/alternative") {
-      const ordered = [...parts.filter((item) => item.mimeType?.toLowerCase() === "text/plain"),
-        ...parts.filter((item) => item.mimeType?.toLowerCase().startsWith("multipart/")),
-        ...parts.filter((item) => item.mimeType?.toLowerCase() === "text/html")];
-      let last: { issue: HistoryIssue } = { issue: "body_unavailable" };
-      for (const item of ordered) {
-        const result = messageText(item, depth + 1);
-        if ("text" in result) return result;
-        last = result;
-      }
-      return last;
-    }
-    if (type === "multipart/related") return messageText(part.parts?.[0], depth + 1);
-    const results = parts.map((item) => messageText(item, depth + 1));
-    const failed = results.find((result) => "issue" in result);
-    if (failed || !results.length) return failed ?? { issue: "body_unavailable" };
-    return { text: results.map((result) => "text" in result ? result.text.replace(/\s+$/, "") : "").join("\n\n") };
-  }
-  if (type !== "text/plain" && type !== "text/html") return { issue: "body_unavailable" };
-  const data = part.body?.data;
-  if (!data) return { issue: "body_unavailable" };
-  if (data.length > maxPartBytes) return { issue: "message_limit" };
-  const charset = /\bcharset\s*=\s*"?([^";\s]+)"?/i.exec(unique(part, "Content-Type") ?? "")?.[1];
-  try {
-    const text = decodeBody(data, charset);
-    const rendered = type === "text/html" ? htmlText(text) : text;
-    return rendered === undefined ? { issue: "unverifiable_body" } : { text: rendered };
-  } catch {
-    return { issue: "body_unavailable" };
-  }
-};
-
-const quoted = /^\s*>/;
-const forwardMarker = /^\s*(?:-{2,}\s*(?:forwarded message|original message)\s*-*|begin forwarded message:?)\s*$/i;
-const headerField = /^\s*(?:from|sent|date|to|cc|subject|reply-to)\s*:/i;
-const outlookHeader = (lines: readonly string[], i: number) => /^\s*from\s*:\s*\S/i.test(lines[i] ?? "") &&
-  lines.slice(i + 1, i + 6).some((next) => /^\s*(?:sent|date)\s*:\s*\S/i.test(next)) &&
-  lines.slice(i + 1, i + 6).some((next) => /^\s*(?:to|subject)\s*:\s*\S/i.test(next));
-const wrote = /\bwrote\s*:\s*$/i;
-const writes = String.raw`(?:wrote|escribió|a écrit|schrieb|ha scritto|schreef|escreveu|napisał\(a\)|napisał|skrev|kirjoitti)\s*:\s*$`;
-const fullAttribution = new RegExp(String.raw`^\s*(?:on|le|el|am|op|il|em|den)\s.*\b` + writes, "iu");
-const writerOnly = new RegExp(String.raw`\b` + writes, "iu");
-/** The first line of the attribution that ends at `colon`, or -1 when that line is not an attribution. */
-const attributionAt = (lines: readonly string[], colon: number) => {
-  let first = colon;
-  const continued = /^\s*(?:<|[^\s<>@]+@[^\s<>]+>)/.test(lines[colon] ?? "");
-  while (first > 0 && first > colon - 4 && lines[first - 1]!.trim() &&
-    ((first === colon && continued) || /(?:[<,]|\b(?:am|pm|\d{1,2}:\d{2}))\s*$/i.test(lines[first - 1]!))) first--;
-  if (first < colon && fullAttribution.test(joined(lines.slice(first, colon + 1)))) return first;
-  return fullAttribution.test(lines[colon] ?? "") || writerOnly.test(lines[colon] ?? "") ? colon : -1;
-};
-const joined = (lines: readonly string[]) => lines.map((entry) => entry.trim()).filter(Boolean).join(" ")
-  .replace(/<\s+/g, "<").replace(/\s+>/g, ">");
-
-/**
- * Splits a message's text into what its sender wrote and the history it carried. Quoted history is returned only
- * when `expand` is set (the oldest message of the trail, whose parent is not in the thread); forwarded content is
- * always returned, because no earlier message in the thread holds it.
- */
-const historySegments = (text: string, attribution: string, expand: boolean, depth: number,
-  issues: Set<HistoryIssue>): Segment[] => {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const whole = (): Segment[] => (lines.join("\n").trim() ? [{ attribution, text: lines.join("\n").trim() }] : []);
-  const start = lines.findIndex((entry, i) => quoted.test(entry) || forwardMarker.test(entry) || outlookHeader(lines, i));
-  if (start < 0) return whole();
-  if (depth >= maxEmbedded) { issues.add("message_limit"); return whole(); }
-  if (quoted.test(lines[start]!)) {
-    let end = start;
-    while (end > 0 && !lines[end - 1]!.trim()) end--;
-    const opening = end > 0 ? attributionAt(lines, end - 1) : -1;
-    if (opening >= 0) end = opening;
-    const blocks: { attribution: string; lines: string[] }[] = [];
-    for (let i = end; i < lines.length;) {
-      if (!lines[i]!.trim()) { i++; continue; }
-      const head = i;
-      while (i < lines.length && lines[i]!.trim() && !quoted.test(lines[i]!)) i++;
-      if (i - head > 4 || (i > head && attributionAt(lines, i - 1) !== head) || (blocks.length && i === head)) return whole();
-      const attributed = i;
-      while (i > head && i < lines.length && !lines[i]!.trim()) i++;
-      const body = i;
-      while (i < lines.length && quoted.test(lines[i]!)) i++;
-      if (i === body) return whole();
-      blocks.push({ attribution: joined(lines.slice(head, attributed)), lines: lines.slice(body, i).map((entry) => entry.replace(/^\s*>[ ]?/, "")) });
-    }
-    const authored = lines.slice(0, end).join("\n").trim();
-    const own = authored ? [{ attribution, text: authored }] : [];
-    if (!expand) return own;
-    return [...own, ...blocks.flatMap((block) => {
-      let inner = block.lines;
-      let innerAttribution = block.attribution;
-      if (!innerAttribution) {
-        const first = inner.findIndex((entry) => entry.trim());
-        let close = first;
-        while (close >= 0 && close < inner.length && inner[close]!.trim() && !wrote.test(inner[close]!)) close++;
-        if (first >= 0 && close < inner.length && close - first < 4 && wrote.test(inner[close] ?? "")) {
-          innerAttribution = joined(inner.slice(first, close + 1));
-          inner = inner.slice(close + 1);
-        }
-      }
-      return historySegments(inner.join("\n"), innerAttribution || "Earlier message:", true, depth + 1, issues);
-    })];
-  }
-  const authored = lines.slice(0, start).join("\n").trim();
-  if (!expand && !/forward/i.test(lines[start]!)) return authored ? [{ attribution, text: authored }] : [];
-  let close = forwardMarker.test(lines[start]!) ? start + 1 : start;
-  while (close < lines.length && !lines[close]!.trim()) close++;
-  const headerStart = close;
-  while (close < lines.length && close - headerStart < 16 && (headerField.test(lines[close]!) ||
-    (close > headerStart && (/^[ \t]+\S/.test(lines[close]!) || /[,<]\s*$/.test(lines[close - 1]!))))) close++;
-  const header = lines.slice(start, close).map((entry) => entry.trim()).filter(Boolean).join("\n");
-  return [
-    ...(authored ? [{ attribution, text: authored }] : []),
-    ...historySegments(lines.slice(close).join("\n"), header, true, depth + 1, issues),
-  ];
-};
-
-/**
- * Quotes the reply's ancestry, newest first, for a reply whose envelope is already chosen. A message is quoted only
- * when every recipient of the reply was already visible on it, and the trail stops at the first message that fails
- * that check. Each message contributes the text it carried that no newer quoted message already holds: what its
- * sender wrote, and any forwarded content. When the trail reaches a message whose parent is not in this Gmail thread,
- * the history that message itself carried is quoted too, since every recipient already received it there.
- */
-export const quoteHistory = async (ctx: Base, target: Target, base: string, threadId: string, anchor: string,
-  audience: readonly string[], html: boolean, read: typeof google): Promise<QuotedHistory> => {
-  const issues = new Set<HistoryIssue>();
-  const omitted = (issue: HistoryIssue): QuotedHistory => ({ text: "", history: { status: "omitted", issues: [issue] } });
-  const readers = audience.map((entry) => mailbox(entry.trim()));
-  if (readers.some((address) => !address)) return omitted("explicit_envelope");
-  const primary = mailbox(target.email);
-  if (!primary) return omitted("unsafe_ancestry");
-  const self = new Set([primary]);
-  const visibleSender = (message: Message) => {
-    const visible = recipients(message, self, primary, true);
-    if (!visible || visible.unclearVisibility) return;
-    return readers.every((address) => visible.visible.has(address!)) ? visible.sender : undefined;
-  };
-  const thread: { id?: string; messages?: Message[] } = await read(ctx, target, base + "/threads/" + encodeURIComponent(threadId), {
-    search: { format: "metadata", fields: "id,messages(" + replyEnvelopeFields + ")" },
-  });
-  const messages = thread.id === threadId && Array.isArray(thread.messages) ? thread.messages : [];
-  const parent = messages.find((message) => message.id === anchor && message.threadId === threadId);
-  if (!parent) return omitted("ancestry_unavailable");
-  if (!visibleSender(parent)) return omitted("unsafe_ancestry");
-  const byId = new Map<string, Message | null>();
-  for (const message of messages) {
-    const id = ownId(message);
-    if (id && gmailId.test(message.id ?? "") && message.threadId === threadId) byId.set(id, byId.has(id) ? null : message);
-  }
-  const trail = [parent];
-  const seen = new Set([parent.id]);
-  let reachedStart = false;
-  for (;;) {
-    const child = trail.at(-1)!;
-    const id = ancestryId(child);
-    if (!id) {
-      if (has(child.payload, /^(?:in-reply-to|references)$/i)) issues.add("ancestry_unavailable");
-      else reachedStart = true;
-      break;
-    }
-    const next = byId.get(id);
-    if (next === undefined) { reachedStart = true; break; }
-    if (!next || seen.has(next.id) || !validDate(next) || !validDate(child) || timestamp(next) > timestamp(child)) {
-      issues.add("ancestry_unavailable");
-      break;
-    }
-    if (!visibleSender(next)) { issues.add("unsafe_ancestry"); break; }
-    if (trail.length >= maxMessages) { issues.add("message_limit"); break; }
-    seen.add(next.id);
-    trail.push(next);
-  }
-  const bodies = await mapLimit(trail, 4, async (metadata) => {
-    const message: Message = await read(ctx, target, base + "/messages/" + encodeURIComponent(metadata.id), {
-      search: { format: "full", fields: "id,threadId,labelIds,internalDate,payload" },
-    });
-    const sender = visibleSender(message);
-    if (message.id !== metadata.id || message.threadId !== threadId || ownId(message) !== ownId(metadata) ||
-        message.internalDate !== metadata.internalDate || !sender || sender !== visibleSender(metadata)) {
-      return { segments: [] as Segment[], issue: "unsafe_ancestry" as const };
-    }
-    const date = validDate(message) ? new Date(timestamp(message)).toISOString().slice(0, 16).replace("T", " ") + " UTC" : undefined;
-    const attribution = (date ? "On " + date + ", " : "") + sender + " wrote:";
-    const body = messageText(message.payload);
-    if ("issue" in body) return { segments: [] as Segment[], issue: body.issue };
-    return { segments: historySegments(body.text, attribution, reachedStart && metadata === trail.at(-1), 0, issues) };
-  });
-  let text = "";
-  let remaining = maxQuoteChars;
-  let count = 0;
-  for (const entry of bodies) {
-    if ("issue" in entry && entry.issue) issues.add(entry.issue);
-    for (const segment of entry.segments) {
-      const clean = cleanSegment(segment.text);
-      const attribution = cleanSegment(segment.attribution);
-      if (clean === undefined || attribution === undefined) { issues.add("unverifiable_body"); continue; }
-      if (!clean.trim()) continue;
-      if (remaining <= 0) { issues.add("quote_shortened"); continue; }
-      const cap = Math.min(remaining, maxMessageChars);
-      const heading = Array.from(attribution);
-      if (heading.length >= cap) {
-        issues.add("quote_shortened");
-        continue;
-      }
-      const chars = Array.from(clean);
-      const room = cap - heading.length;
-      const body = chars.length > room ? chars.slice(0, room).join("") + "\n[Quote shortened]" : clean;
-      if (chars.length > room) issues.add("quote_shortened");
-      remaining -= heading.length + Math.min(chars.length, room);
-      count++;
-      text += html
-        ? '<div class="gmail_quote"><div class="gmail_attr">' + escapeHtml(attribution).replaceAll("\n", "<br>") +
-          '</div><blockquote>' + escapeHtml(body).replaceAll("\n", "<br>") + "</blockquote></div>"
-        : "\n\n" + attribution + "\n" + body.split("\n").map((line) => line.startsWith(">") ? ">" + line : "> " + line).join("\n");
-    }
-  }
-  return { text, history: { status: !count ? "omitted" : issues.size ? "partial" : "included", issues: [...issues] } };
 };
