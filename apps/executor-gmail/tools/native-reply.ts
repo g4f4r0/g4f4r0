@@ -29,7 +29,7 @@ const maxInlineBytes = 15 * 1024 * 1024;
 const attributionZone = "Europe/Madrid";
 const quoteStyle = "margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex";
 const droppedElements = new Set(["script", "style", "head", "title", "meta", "link", "base", "template", "noscript", "iframe",
-  "frame", "frameset", "object", "embed", "applet", "form"]);
+  "frame", "frameset", "object", "embed", "applet", "form", "svg", "math"]);
 
 /** A header's value when every copy of it is identical, undefined when it is missing or ambiguous. */
 const headerValue = (part: Part | undefined, name: string) => {
@@ -93,7 +93,8 @@ const quotableHtml = (html: string) => {
     for (const child of node.childNodes) {
       if (!("tagName" in child)) continue;
       child.attrs = child.attrs.filter(({ name, value }) => !/^on/i.test(name) &&
-        !(/^(?:href|src|action|formaction|background|xlink:href)$/i.test(name) && /^\s*(?:javascript|vbscript|data:text\/html)/i.test(value)));
+        !(/^(?:href|src|action|formaction|background|xlink:href|poster|cite|longdesc|srcset)$/i.test(name) &&
+          /^(?:javascript|vbscript|data:text\/html):?/i.test(value.replace(/[\x00-\x20\x7f]+/g, ""))));
       clean(child, depth + 1);
     }
   };

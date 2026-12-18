@@ -10,6 +10,7 @@ const gmail = new URL(replyBase);
 const id = (value: string) => value.length > 0 && value.length <= 128 && !/[^a-z0-9_-]/i.test(value);
 const mib = 1024 * 1024;
 const maxWireChars = 4 * mib;
+const maxReviewChars = 100_000;
 const unexpectedRead = () => new Error("Unexpected ordinary Gmail reply read.");
 
 /** Reads only the profile, the anchor message and that message's own attachments, each within a size limit. */
@@ -111,6 +112,9 @@ export const ordinaryReplyTools = (source: Source): Record<string, RouterChild<C
         action: "send", account: email, replyToMessageId, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject,
         threadId: message.threadId, history: message.history, inlineImages: message.inline, text: message.plainText, replyPreviewDigest,
       }, null, 2).replace(/[<>&\x60\x7f-\uffff]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+    if (exactReview.length > maxReviewChars) {
+      throw new Error("The exact Gmail reply is too long to review in full; nothing was prepared. Tell the person.");
+    }
     return { account: email, replyToMessageId, exactReview, replyPreviewDigest, history: message.history,
       wire: { raw: message.raw, threadId: message.threadId } };
   }) };
