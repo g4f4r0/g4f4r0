@@ -21,7 +21,7 @@ import {
   type Target,
   type WriteContext,
 } from "./shared.js";
-import { quoteHistory, type QuotedHistory } from "./reply.js";
+import { parentFields, quoteParent, quotedReplyMime, type Quote, type QuoteHistory } from "./native-reply.js";
 
 const base = "https://gmail.googleapis.com/gmail/v1/users/me";
 const account = string().optional();
@@ -117,7 +117,6 @@ const Compose = {
   replyToMessageId: string().optional(),
   replyAll: boolean().optional(),
   quoteHistory: boolean().optional(),
-  allowPartialHistory: boolean().optional(),
   from: string().optional(),
 };
 type ComposeInput = {
@@ -131,7 +130,6 @@ type ComposeInput = {
   readonly replyToMessageId?: string;
   readonly replyAll?: boolean;
   readonly quoteHistory?: boolean;
-  readonly allowPartialHistory?: boolean;
   readonly from?: string;
 };
 
@@ -144,21 +142,22 @@ const bare = (address: string) => (/<([^>]+)>/.exec(address)?.[1] ?? address).tr
 
 /**
  * Builds the RFC 2822 message. A reply takes the original's thread, subject and references, and
- * addresses its sender (and, with replyAll, everyone else on it except this account). Its body ends
- * with the quoted history that every recipient has already seen, unless quoteHistory is false.
+ * addresses its sender (and, with replyAll, everyone else on it except this account). Like Gmail's
+ * Reply, it quotes the original in full below body, unless quoteHistory is false.
  */
-const compose = async (ctx: Base, target: Target, input: ComposeInput) => {
+export const compose = async (ctx: Base, target: Target, input: ComposeInput, read: typeof google = google) => {
   let to = [...(input.to ?? [])];
   let cc = [...(input.cc ?? [])];
   let subject = input.subject;
   let threadId: string | undefined;
-  let history: { readonly status: QuotedHistory["history"]["status"] | "disabled"; readonly issues: readonly string[] } | undefined;
-  let body = input.body;
+  let history: QuoteHistory | undefined;
+  let quote: Quote | undefined;
   const extra: string[] = [];
   if (input.replyToMessageId) {
-    const original: Message = await google(ctx, target, `${base}/messages/${encodeURIComponent(input.replyToMessageId)}`, {
-      search: { format: "metadata", metadataHeaders: ["From", "To", "Cc", "Subject", "Message-ID", "References", "Reply-To"] },
+    const original: Message = await read(ctx, target, `${base}/messages/${encodeURIComponent(input.replyToMessageId)}`, {
+      search: { format: "full", fields: parentFields },
     });
+    if (original.id !== input.replyToMessageId) throw new Error("Gmail returned a different message than the one replied to.");
     threadId = original.threadId;
     const messageId = header(original.payload, "Message-ID");
     if (messageId) {
@@ -183,12 +182,8 @@ const compose = async (ctx: Base, target: Target, input: ComposeInput) => {
     if (input.quoteHistory === false) history = { status: "disabled", issues: [] };
     else if ([input.from ?? "", ...to, ...cc, ...(input.bcc ?? []), ...extra].some((value) => /[\r\n]/.test(value))) {
       history = { status: "omitted", issues: ["explicit_envelope"] };
-    }
-    else {
-      const quoted = await quoteHistory(ctx, target, base, original.threadId, original.id,
-        [...to, ...cc, ...(input.bcc ?? [])], input.html ?? false, google);
-      body += quoted.text;
-      history = quoted.history;
+    } else {
+      ({ history, quote } = await quoteParent(ctx, target, base, original, [...to, ...cc, ...(input.bcc ?? [])], read));
     }
   }
   const lines = [
@@ -199,12 +194,18 @@ const compose = async (ctx: Base, target: Target, input: ComposeInput) => {
     `Subject: ${encodeHeader(subject ?? "")}`,
     ...extra,
     "MIME-Version: 1.0",
-    `Content-Type: ${input.html ? "text/html" : "text/plain"}; charset="UTF-8"`,
-    "Content-Transfer-Encoding: base64",
-    "",
-    base64Lines(body),
+    ...(quote ? quotedReplyMime(input.body, input.html ?? false, quote) : [
+      `Content-Type: ${input.html ? "text/html" : "text/plain"}; charset="UTF-8"`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      base64Lines(input.body),
+    ]),
   ];
-  return { raw: base64url(lines.join("\r\n")), threadId, to, cc, subject: subject ?? "", history };
+  const plainText = quote ? (input.html ? undefined : input.body.replace(/\r\n?/g, "\n").replace(/\n+$/, "") + "\n\n" + quote.plain) : undefined;
+  return {
+    raw: base64url(lines.join("\r\n")), threadId, to, cc, bcc: [...(input.bcc ?? [])], from: input.from, subject: subject ?? "",
+    history, plainText, inline: quote?.inline.map(({ filename, mimeType, data }) => ({ filename, mimeType, bytes: Math.floor(data.replace(/=+$/, "").length * 3 / 4) })) ?? [],
+  };
 };
 
 /** Matching threads across targets, newest first, each summarised by its latest message. */
@@ -299,7 +300,7 @@ export const gmail = (source: Source) => ({
     send: mutation(
       {
         description:
-          "Send an email. For a reply, pass replyToMessageId: it stays in the thread, gets a Re: subject and goes to the original sender unless `to` is given; replyAll also copies the other recipients. A reply quotes the earlier messages every recipient already saw below body, so write only the new text; history in the result says what was quoted, and quoteHistory: false leaves it out. When some earlier messages cannot be quoted (history omitted, or partial for a reason other than the length caps), nothing is sent and the error names the status and issues; pass allowPartialHistory: true to send anyway. `from` must be one of the account's send-as aliases.",
+          "Send an email. For a reply, pass replyToMessageId: it stays in the thread, gets a Re: subject and goes to the original sender unless `to` is given; replyAll also copies the other recipients. Like Gmail's Reply, a reply quotes the original message in full below body (its signature, inline images and the history it carries) under a Gmail attribution line, so write only the new text. It quotes only when every To, Cc and Bcc was already on the original; when it cannot quote the original in full, nothing is sent and the error says why. history in the result is included, or disabled when quoteHistory: false leaves the quote out. `from` must be one of the account's send-as aliases.",
         input: object(Compose),
         approval: always(),
       },
@@ -308,10 +309,9 @@ export const gmail = (source: Source) => ({
         const message = await compose(ctx, target, input);
         if (message.to.length === 0 && message.cc.length === 0 && !input.bcc?.length) throw new Error("Pass at least one recipient.");
         const history = message.history;
-        if (history && !input.allowPartialHistory && (history.status === "omitted" ||
-            (history.status === "partial" && history.issues.some((issue) => issue !== "quote_shortened" && issue !== "message_limit")))) {
-          throw new Error(`Nothing was sent: the reply history is ${history.status} (${history.issues.join(", ")}), so earlier messages would be missing from this reply. ` +
-            "Tell the person what is missing. Send again with allowPartialHistory: true to send it with only the history that could be quoted, or quoteHistory: false to send it without history.");
+        if (history && history.status !== "included" && history.status !== "disabled") {
+          throw new Error(`Nothing was sent: the original message could not be quoted in full (history ${history.status}: ${history.issues.join(", ")}). ` +
+            "Tell the person. Only an explicit quoteHistory: false sends the reply without the quoted original.");
         }
         const sent = await google(ctx, target, `${base}/messages/send`, {
           method: "POST",
@@ -322,7 +322,7 @@ export const gmail = (source: Source) => ({
     ),
     draft: mutation(
       {
-        description: "Save a draft without sending it. Takes the same fields as send, and recipients may be left out. A draft is saved whatever its history status, so its history shows what a reply would quote before sending.",
+        description: "Save a draft without sending it. Takes the same fields as send, and recipients may be left out. A draft is saved whatever its history status, so its history shows whether send would quote the original.",
         input: object(Compose),
       },
       async (ctx: WriteContext, input) => {
