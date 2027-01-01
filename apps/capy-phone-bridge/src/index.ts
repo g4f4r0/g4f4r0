@@ -5,6 +5,11 @@ import { createTelnyx } from './telnyx';
 import { parseConfig, type Env } from './config';
 import { bearerMatches } from './guards';
 import { verifyTelnyxSignature } from './verify';
+import type { AgentEnv } from './phone-agent/config';
+import { handleAgentRequest } from './phone-agent/http/agent-router';
+
+export { PhoneCall } from './phone-agent/calls/phone-call-object';
+export { CallDesk } from './phone-agent/limits/call-desk-object';
 
 const MAX_ALERT_CHARS = 1000;
 const THREAD_ID = /^jam_[0-9A-Za-z]{10,40}$/;
@@ -115,8 +120,9 @@ export class PhoneBridge extends DurableObject<Env> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env & Partial<AgentEnv>): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/agent/')) return handleAgentRequest(request, env as AgentEnv);
     const stub = env.BRIDGE.get(env.BRIDGE.idFromName('main'));
 
     if (request.method === 'POST' && url.pathname === '/telnyx/webhook') {

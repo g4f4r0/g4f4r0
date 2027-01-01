@@ -13,9 +13,26 @@ enabled = true
 name = "BRIDGE"
 class_name = "PhoneBridge"
 
+[[durable_objects.bindings]]
+name = "PHONE_CALLS"
+class_name = "PhoneCall"
+
+[[durable_objects.bindings]]
+name = "CALL_DESK"
+class_name = "CallDesk"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["PhoneBridge"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PhoneCall", "CallDesk"]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true
 
 [vars]
 CAPY_PROJECT_ID = "project_01M7ZAJTWC89WFEA5R2NFDDA4G"
@@ -23,3 +40,9 @@ CAPY_CAPTAIN_ID = "jam_01M7ZVYPQRQXF852J7VSRKMTAQ"
 CAPY_CALL_MODEL_ID = "anthropic/claude-haiku-5-5"
 CAPY_CALL_REASONING_MODE = "low"
 TELNYX_CONNECTION_ID = "3101835432166425895"
+PHONE_AGENT_PUBLIC_URL = "https://capy-phone-bridge.hellogafaro.workers.dev"
+PHONE_AGENT_VOICE = "grok"
+PHONE_AGENT_CONNECTION_ID = ""
+PHONE_AGENT_ASSISTANTS = ""
+PHONE_AGENT_CALLER_IDS = ""
+PHONE_AGENT_NOTION_PAGES = ""
