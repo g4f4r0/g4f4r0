@@ -4,7 +4,7 @@ Johan's personal tools, one folder per app.
 
 | Path | What it is |
 | --- | --- |
-| [apps/capy-phone-bridge](apps/capy-phone-bridge) | Cloudflare Worker `capy-phone-bridge` that lets Johan talk to Axo by phone through Telnyx, and lets Axo phone him |
+| [apps/capy-phone-bridge](apps/capy-phone-bridge) | Cloudflare Worker `capy-phone-bridge` that lets Johan talk to Axo by phone through Telnyx, and lets Axo phone him. It also hosts the [phone agent](apps/capy-phone-bridge/docs/phone-agent.md) that calls other people for Captains |
 | [docs](docs) | Notes that span more than one app |
 
 ## Working in the repo

@@ -21,6 +21,8 @@ sequenceDiagram
   T->>J: Axo's voice
 ```
 
+The same Worker also hosts the [phone agent](docs/phone-agent.md), which calls other people for Captains. This page covers only the bridge between Johan and Axo.
+
 ## Behaviour
 
 - Inbound: only `CALLER_PHONE_NUMBER` is answered. Any other number, and anonymous callers, are rejected with a Telnyx `reject` before anything reaches Axo.
